@@ -60,20 +60,19 @@ export default function App() {
   });
   const [totalCandidates, setTotalCandidates] = useState(0);
   const [processedCandidates, setProcessedCandidates] = useState(0);
+  const [failedCandidates, setFailedCandidates] = useState(0);
+  const [freshNames, setFreshNames] = useState(() => new Set());
   const [weights, setWeights] = useState([]);
   const [criteriaBusy, setCriteriaBusy] = useState("");
   const [criteriaError, setCriteriaError] = useState("");
 
   const pollingRef = useRef(null);
+  const pollInFlightRef = useRef(false);
+  const pollFailuresRef = useRef(0);
+  const knownNamesRef = useRef(new Set());
+  const switchedToResultsRef = useRef(false);
   const topScrollRef = useRef(null);
   const bottomScrollRef = useRef(null);
-
-  useEffect(() => {
-    loadResults();
-    return () => {
-      clearInterval(pollingRef.current);
-    };
-  }, []);
 
   const loadResults = async () => {
     try {
@@ -98,72 +97,146 @@ export default function App() {
   const handleUpload = async () => {
     if (!selectedFile) return;
 
+    let batchStarted = false;
+
     try {
-        setProcessing(true);
+      setProcessing(true);
 
-        if (workflowStep < 3) {
+      if (workflowStep < 3) {
+        const data = await uploadJD(selectedFile);
 
-            const data = await uploadJD(selectedFile);
+        setSkills(data.skills);
+        setWorkflowStep(3);
+        setMessage("JD uploaded successfully.");
+      } else {
+        // Remember who is already on the leaderboard so only NEW candidates get highlighted.
+        knownNamesRef.current = new Set(results.map((r) => r.cv_name));
+        switchedToResultsRef.current = false;
+        pollFailuresRef.current = 0;
 
-            setSkills(data.skills);
+        // The server now grades resumes in the background and returns immediately.
+        const data = await uploadCV(selectedFile);
 
-            setWorkflowStep(3);
+        setProcessedCandidates(0);
+        setFailedCandidates(0);
+        setTotalCandidates(data.total || 0);
 
-            setMessage("JD uploaded successfully.");
-
+        if (!data.total) {
+          setMessage(data.message || "No new resumes to process.");
         } else {
-
-            const data = await uploadCV(selectedFile);
-
-            setResults(data.results);
-
-            setWorkflowStep(5);
-
-            setActiveTab("results");
-
-            setMessage("Processing complete.");
+          batchStarted = true;
+          setMessage(`Grading ${data.total} resume${data.total === 1 ? "" : "s"}…`);
+          startPolling(); // leaderboard now updates live as each result arrives
         }
-
+      }
     } catch (err) {
-
-        console.error(err);
-
-        setMessage("Upload failed.");
-
+      console.error(err);
+      setMessage(err.message && err.message.length < 200 ? err.message : "Upload failed.");
     } finally {
-
-        setProcessing(false);
-
-        setSelectedFile(null);
-
+      // while a batch is running, `processing` is switched off by the poller when it finishes
+      if (!batchStarted) setProcessing(false);
+      setSelectedFile(null);
     }
-};
+  };
+
+  // Fetch status + leaderboard once and merge it into the UI.
+  const pollOnce = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+
+    try {
+      const [status, data] = await Promise.all([getStatus(), getResults()]);
+      const rows = data.rows || [];
+
+      pollFailuresRef.current = 0;
+
+      // highlight candidates that just arrived
+      const arrived = rows
+        .map((r) => r.cv_name)
+        .filter((name) => !knownNamesRef.current.has(name));
+
+      if (arrived.length > 0) {
+        arrived.forEach((name) => knownNamesRef.current.add(name));
+        setFreshNames((prev) => new Set([...prev, ...arrived]));
+        setTimeout(() => {
+          setFreshNames((prev) => {
+            const next = new Set(prev);
+            arrived.forEach((name) => next.delete(name));
+            return next;
+          });
+        }, 3500);
+      }
+
+      setResults(rows);
+      setSkills(data.skills || []);
+      setProcessedCandidates(status.processed);
+      setTotalCandidates(status.total);
+      setFailedCandidates(status.failed || 0);
+
+      // show the leaderboard as soon as the first candidate is graded
+      if (rows.length > 0 && !switchedToResultsRef.current) {
+        switchedToResultsRef.current = true;
+        setActiveTab("results");
+      }
+
+      if (!status.processing) {
+        clearInterval(pollingRef.current);
+        setProcessing(false);
+        setWorkflowStep(5);
+        setActiveTab("results");
+
+        if (status.error) {
+          setMessage(status.error);
+        } else if (status.failed > 0) {
+          setMessage(
+            `Done. ${status.processed} graded, ${status.failed} could not be read.`
+          );
+        } else {
+          setMessage("Processing Complete!");
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      // tolerate a few hiccups (e.g. a cold-starting server) before giving up
+      pollFailuresRef.current += 1;
+      if (pollFailuresRef.current >= 5) {
+        clearInterval(pollingRef.current);
+        setProcessing(false);
+        setMessage("Lost connection to the server. Use refresh to check progress.");
+      }
+    } finally {
+      pollInFlightRef.current = false;
+    }
+  }, []);
+
   const startPolling = useCallback(() => {
     clearInterval(pollingRef.current);
+    pollOnce();
+    pollingRef.current = setInterval(pollOnce, 1500);
+  }, [pollOnce]);
 
-    pollingRef.current = setInterval(async () => {
+  useEffect(() => {
+    loadResults();
+    // If the page is reloaded while resumes are being graded, pick the live view back up.
+    (async () => {
       try {
         const status = await getStatus();
-        setProcessedCandidates(status.processed);
-        setTotalCandidates(status.total);
-
-        const data = await getResults();
-        setResults(data.rows || []);
-        setSkills(data.skills || []);
-
-        if (status.processed>=status.total && status.processed!=0) {
-          clearInterval(pollingRef.current);
-          setProcessing(false);
-          setWorkflowStep(5);
-          setMessage("Processing Complete!");
-          setActiveTab("results")
+        if (status.processing) {
+          setProcessing(true);
+          setProcessedCandidates(status.processed);
+          setTotalCandidates(status.total);
+          setFailedCandidates(status.failed || 0);
+          setActiveTab("results");
+          startPolling();
         }
       } catch (err) {
         console.error(err);
-        clearInterval(pollingRef.current);
-        setProcessing(false);
       }
-    }, 3000);
+    })();
+    return () => {
+      clearInterval(pollingRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleDownload = async () => {
@@ -180,6 +253,8 @@ export default function App() {
       setProcessing(status.processing);
       setProcessedCandidates(status.processed);
       setTotalCandidates(status.total);
+      setFailedCandidates(status.failed || 0);
+      if (status.processing) startPolling();
 
       const data = await getResults();
       setResults(data.rows || []);
@@ -230,7 +305,7 @@ export default function App() {
     const n = results.length;
     setCriteriaError("");
     setCriteriaBusy(
-      `Evaluating ${n} resume${n === 1 ? "" : "s"} for "${text}"… this may take a minute.`
+      `Evaluating ${n} resume${n === 1 ? "" : "s"} for "${text}"… this can take a few minutes for large batches.`
     );
     try {
       const data = await saveCriterion(text, index);
@@ -738,12 +813,30 @@ export default function App() {
                     {totalCandidates > 0
                       ? `${processedCandidates}/${totalCandidates} candidates graded`
                       : `${results.length} candidates graded`}
+                    {failedCandidates > 0 && (
+                      <span className="ml-2 text-rose-500">
+                        · {failedCandidates} could not be read
+                      </span>
+                    )}
                     {processing && (
                       <span className="ml-2 text-indigo-500 font-medium">
                         · live updating...
                       </span>
                     )}
                   </p>
+                  {processing && totalCandidates > 0 && (
+                    <div className="mt-2 h-1.5 w-64 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-indigo-500 transition-all duration-700"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            ((processedCandidates + failedCandidates) / totalCandidates) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="relative">
@@ -852,19 +945,21 @@ export default function App() {
                                               <tbody>
                                                 <AnimatePresence initial={false}>
                                                   {sortedResults.map((row, rowIdx) => {
-                                                    const isExpanded = expandedRow === rowIdx;
+                                                    const isExpanded = expandedRow === row.cv_name;
                                                     return (
-                                                      <React.Fragment key={`${row.cv_name}-${rowIdx}`}>
+                                                      <React.Fragment key={row.cv_name}>
                                                         <motion.tr
                                                           initial={{ opacity: 0, y: 6 }}
                                                           animate={{ opacity: 1, y: 0 }}
-                                                          transition={{ delay: rowIdx * 0.03 }}
+                                                          transition={{ duration: 0.25 }}
                                                           onClick={() =>
-                                                            setExpandedRow(isExpanded ? null : rowIdx)
+                                                            setExpandedRow(isExpanded ? null : row.cv_name)
                                                           }
-                                                          className={`border-b border-slate-100 cursor-pointer transition-colors ${
+                                                          className={`border-b border-slate-100 cursor-pointer transition-colors duration-700 ${
                                                             isExpanded
                                                               ? "bg-indigo-50"
+                                                              : freshNames.has(row.cv_name)
+                                                              ? "bg-emerald-50"
                                                               : "hover:bg-slate-50"
                                                           }`}
                                                         >

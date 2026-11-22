@@ -139,7 +139,9 @@ export async function uploadCV(file) {
     }
     if (!response.ok) {
         const text = await response.text();
-        throw new Error(text || "Failed to upload CV");
+        let detail = text;
+        try { detail = JSON.parse(text).detail || text; } catch { /* plain text */ }
+        throw new Error(detail || "Failed to upload CV");
     }
 
     return await response.json();
