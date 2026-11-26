@@ -31,6 +31,9 @@ const scoreBadge = (score) => {
   return "text-rose-700 bg-rose-50 border-rose-200";
 };
 
+// Identity of a candidate row = content id from the server (file names can repeat).
+const rowId = (r) => r.cv_id || r.cv_name;
+
 const DEFAULT_WEIGHT = 50;
 
 const equalWeights = (n) => Array(n).fill(DEFAULT_WEIGHT);
@@ -61,6 +64,8 @@ export default function App() {
   const [totalCandidates, setTotalCandidates] = useState(0);
   const [processedCandidates, setProcessedCandidates] = useState(0);
   const [failedCandidates, setFailedCandidates] = useState(0);
+  const [skippedCandidates, setSkippedCandidates] = useState(0);
+  const [criteriaInfo, setCriteriaInfo] = useState("");
   const [freshNames, setFreshNames] = useState(() => new Set());
   const [weights, setWeights] = useState([]);
   const [criteriaBusy, setCriteriaBusy] = useState("");
@@ -107,10 +112,14 @@ export default function App() {
 
         setSkills(data.skills);
         setWorkflowStep(3);
-        setMessage("JD uploaded successfully.");
+        setMessage(
+          data.cached
+            ? "JD uploaded. Same JD as before: criteria loaded from cache."
+            : "JD uploaded successfully."
+        );
       } else {
         // Remember who is already on the leaderboard so only NEW candidates get highlighted.
-        knownNamesRef.current = new Set(results.map((r) => r.cv_name));
+        knownNamesRef.current = new Set(results.map(rowId));
         switchedToResultsRef.current = false;
         pollFailuresRef.current = 0;
 
@@ -119,6 +128,7 @@ export default function App() {
 
         setProcessedCandidates(0);
         setFailedCandidates(0);
+        setSkippedCandidates(0);
         setTotalCandidates(data.total || 0);
 
         if (!data.total) {
@@ -152,7 +162,7 @@ export default function App() {
 
       // highlight candidates that just arrived
       const arrived = rows
-        .map((r) => r.cv_name)
+        .map(rowId)
         .filter((name) => !knownNamesRef.current.has(name));
 
       if (arrived.length > 0) {
@@ -172,6 +182,7 @@ export default function App() {
       setProcessedCandidates(status.processed);
       setTotalCandidates(status.total);
       setFailedCandidates(status.failed || 0);
+      setSkippedCandidates(status.skipped || 0);
 
       // show the leaderboard as soon as the first candidate is graded
       if (rows.length > 0 && !switchedToResultsRef.current) {
@@ -185,12 +196,15 @@ export default function App() {
         setWorkflowStep(5);
         setActiveTab("results");
 
+        const notes = [];
+        if (status.failed > 0) notes.push(`${status.failed} could not be read`);
+        if (status.skipped > 0)
+          notes.push(`${status.skipped} duplicate${status.skipped === 1 ? "" : "s"} skipped`);
+
         if (status.error) {
           setMessage(status.error);
-        } else if (status.failed > 0) {
-          setMessage(
-            `Done. ${status.processed} graded, ${status.failed} could not be read.`
-          );
+        } else if (notes.length > 0) {
+          setMessage(`Done. ${status.processed} graded, ${notes.join(", ")}.`);
         } else {
           setMessage("Processing Complete!");
         }
@@ -304,6 +318,7 @@ export default function App() {
   const handleSaveCriterion = async (text, index) => {
     const n = results.length;
     setCriteriaError("");
+    setCriteriaInfo("");
     setCriteriaBusy(
       `Evaluating ${n} resume${n === 1 ? "" : "s"} for "${text}"… this can take a few minutes for large batches.`
     );
@@ -311,6 +326,12 @@ export default function App() {
       const data = await saveCriterion(text, index);
       setSkills(data.skills || []);
       setResults(data.rows || []);
+      if (data.reused > 0) {
+        setCriteriaInfo(
+          `Reused saved scores for ${data.reused} resume${data.reused === 1 ? "" : "s"}` +
+            (data.evaluated > 0 ? `; evaluated ${data.evaluated} new.` : " (no AI calls needed).")
+        );
+      }
       if (index === null) {
         // number of criteria changed -> reset to equal weights
         setWeights(equalWeights((data.skills || []).length));
@@ -329,6 +350,7 @@ export default function App() {
   // Remove a criterion. Pure score recomputation, no LLM call.
   const handleRemoveCriterion = async (index) => {
     setCriteriaError("");
+    setCriteriaInfo("");
     const prevSkills = skills;
     const prevResults = results;
     const prevWeights = activeWeights;
@@ -813,6 +835,11 @@ export default function App() {
                     {totalCandidates > 0
                       ? `${processedCandidates}/${totalCandidates} candidates graded`
                       : `${results.length} candidates graded`}
+                    {skippedCandidates > 0 && (
+                      <span className="ml-2 text-slate-400">
+                        · {skippedCandidates} duplicate{skippedCandidates === 1 ? "" : "s"} skipped
+                      </span>
+                    )}
                     {failedCandidates > 0 && (
                       <span className="ml-2 text-rose-500">
                         · {failedCandidates} could not be read
@@ -831,7 +858,7 @@ export default function App() {
                         style={{
                           width: `${Math.min(
                             100,
-                            ((processedCandidates + failedCandidates) / totalCandidates) * 100
+                            ((processedCandidates + failedCandidates + skippedCandidates) / totalCandidates) * 100
                           )}%`,
                         }}
                       />
@@ -861,6 +888,7 @@ export default function App() {
                   resultCount={results.length}
                   busyLabel={criteriaBusy}
                   error={criteriaError}
+                  info={criteriaInfo}
                   onSave={handleSaveCriterion}
                   onRemove={handleRemoveCriterion}
                   onWeightChange={handleWeightChange}
@@ -945,20 +973,20 @@ export default function App() {
                                               <tbody>
                                                 <AnimatePresence initial={false}>
                                                   {sortedResults.map((row, rowIdx) => {
-                                                    const isExpanded = expandedRow === row.cv_name;
+                                                    const isExpanded = expandedRow === rowId(row);
                                                     return (
-                                                      <React.Fragment key={row.cv_name}>
+                                                      <React.Fragment key={rowId(row)}>
                                                         <motion.tr
                                                           initial={{ opacity: 0, y: 6 }}
                                                           animate={{ opacity: 1, y: 0 }}
                                                           transition={{ duration: 0.25 }}
                                                           onClick={() =>
-                                                            setExpandedRow(isExpanded ? null : row.cv_name)
+                                                            setExpandedRow(isExpanded ? null : rowId(row))
                                                           }
                                                           className={`border-b border-slate-100 cursor-pointer transition-colors duration-700 ${
                                                             isExpanded
                                                               ? "bg-indigo-50"
-                                                              : freshNames.has(row.cv_name)
+                                                              : freshNames.has(rowId(row))
                                                               ? "bg-emerald-50"
                                                               : "hover:bg-slate-50"
                                                           }`}

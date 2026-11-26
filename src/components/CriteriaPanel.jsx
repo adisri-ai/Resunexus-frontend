@@ -24,6 +24,7 @@ export default function CriteriaPanel({
   resultCount,
   busyLabel, // non-empty string while an LLM re-evaluation is running
   error,
+  info,
   onSave,
   onRemove,
   onWeightChange,
@@ -102,6 +103,12 @@ export default function CriteriaPanel({
             <div className="mt-4 flex items-center gap-2 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-sm px-4 py-3">
               <Loader2 size={14} className="animate-spin flex-shrink-0" />
               {busyLabel}
+            </div>
+          )}
+
+          {info && !busy && !error && (
+            <div className="mt-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm px-4 py-3">
+              {info}
             </div>
           )}
 
@@ -232,8 +239,9 @@ export default function CriteriaPanel({
             </button>
           </div>
           <p className="text-xs text-slate-400 mt-2">
-            Adding or changing a criterion re-evaluates all {resultCount}{" "}
-            resume{resultCount === 1 ? "" : "s"} for that criterion only.
+            Adding or changing a criterion evaluates all {resultCount}{" "}
+            resume{resultCount === 1 ? "" : "s"} for that criterion only, reusing
+            saved scores where the same resume was already scored for it.
             Removing one needs no re-evaluation.
           </p>
         </div>
