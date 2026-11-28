@@ -8,6 +8,8 @@ import { motion, AnimatePresence } from "motion/react";
 
 import { uploadJD, uploadCV, getStatus, getResults, downloadResults, saveCriterion, removeCriterion } from "./api.js";
 import CriteriaPanel from "./components/CriteriaPanel.jsx";
+import PreviewPanel from "./components/PreviewPanel.jsx";
+import ChatPanel from "./components/ChatPanel.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 
 import logo from "./resunexus-logo.png";
@@ -65,6 +67,9 @@ export default function App() {
   const [processedCandidates, setProcessedCandidates] = useState(0);
   const [failedCandidates, setFailedCandidates] = useState(0);
   const [skippedCandidates, setSkippedCandidates] = useState(0);
+  const [jdName, setJdName] = useState("");
+  const [previewTarget, setPreviewTarget] = useState(null); // { kind: 'cv' | 'jd', id, name }
+  const [chatEpoch, setChatEpoch] = useState(0);              // new JD -> fresh conversation
   const [criteriaInfo, setCriteriaInfo] = useState("");
   const [freshNames, setFreshNames] = useState(() => new Set());
   const [weights, setWeights] = useState([]);
@@ -84,6 +89,7 @@ export default function App() {
       const data = await getResults();
       setResults(data.rows || []);
       setSkills(data.skills || []);
+      setJdName(data.jdName || "");
       if ((data.rows || []).length > 0) {
         setActiveTab("results");
       }
@@ -111,6 +117,9 @@ export default function App() {
         const data = await uploadJD(selectedFile);
 
         setSkills(data.skills);
+        setJdName(data.jdName || selectedFile.name);
+        setPreviewTarget(null);
+        setChatEpoch((n) => n + 1);
         setWorkflowStep(3);
         setMessage(
           data.cached
@@ -179,6 +188,7 @@ export default function App() {
 
       setResults(rows);
       setSkills(data.skills || []);
+      setJdName(data.jdName || "");
       setProcessedCandidates(status.processed);
       setTotalCandidates(status.total);
       setFailedCandidates(status.failed || 0);
@@ -671,6 +681,18 @@ export default function App() {
                 <RefreshCw size={16} />
               </button>
 
+              {skills.length > 0 && (
+                <button
+                  onClick={() =>
+                    setPreviewTarget({ kind: "jd", id: "jd", name: jdName || "Job description" })
+                  }
+                  className="flex items-center gap-2 px-4 py-2 bg-white text-slate-700 border border-slate-200 rounded-lg text-sm font-medium hover:bg-slate-50"
+                >
+                  <FileText size={14} />
+                  View JD
+                </button>
+              )}
+
               <button
                 onClick={handleDownload}
                 className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium hover:bg-slate-700"
@@ -992,26 +1014,31 @@ export default function App() {
                                                           }`}
                                                         >
                                                           <td className="px-4 py-3 sticky left-0 bg-inherit z-10">
-                                                            <a
-                                                              href={row.resumeUrl || "#"}
-                                                              target="_blank"
-                                                              rel="noreferrer"
+                                                            <button
+                                                              type="button"
                                                               onClick={(e) => {
                                                                 e.stopPropagation();
-                                                                if (!row.resumeUrl) e.preventDefault();
+                                                                setPreviewTarget({
+                                                                  kind: "cv",
+                                                                  id: rowId(row),
+                                                                  name: row.cv_name,
+                                                                });
                                                               }}
-                                                              className="flex items-center gap-2 hover:text-indigo-600 transition-colors"
+                                                              className={`flex items-center gap-2 text-left hover:text-indigo-600 transition-colors ${
+                                                                previewTarget?.id === rowId(row) ? "text-indigo-600" : ""
+                                                              }`}
+                                                              title="Preview resume"
                                                             >
                                                               <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">
                                                                 <FileText size={13} className="text-slate-500" />
                                                               </div>
                                                               <span
-                                                                className="font-medium text-slate-800 max-w-[160px] truncate"
+                                                                className="font-medium text-slate-800 max-w-[160px] truncate underline-offset-2 hover:underline"
                                                                 title={row.cv_name}
                                                               >
                                                                 {row.cv_name}
                                                               </span>
-                                                            </a>
+                                                            </button>
                                                           </td>
                       
                                                           {(row.scores || []).map((score, si) => (
@@ -1122,6 +1149,30 @@ export default function App() {
         </AnimatePresence>
       </div>
     </main>
+
+    {previewTarget && (
+      <PreviewPanel
+        key={`${previewTarget.kind}:${previewTarget.id}`}
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
+    )}
+
+    {results.length > 0 && (
+      <ChatPanel
+        key={chatEpoch}
+        available={!processing}
+        weights={activeWeights}
+        offsetRight={previewTarget ? 584 : 24}
+        onOpenSource={(src) =>
+          setPreviewTarget(
+            src.kind === "jd"
+              ? { kind: "jd", id: "jd", name: src.name || jdName || "Job description" }
+              : { kind: "cv", id: src.id, name: src.name }
+          )
+        }
+      />
+    )}
   </div>
 );
 }

@@ -278,3 +278,75 @@ export async function removeCriterion(index) {
 
     return await response.json();
 }
+
+
+// ---------------------------------------------------------------------------
+// Preview / download of the original files, and the chatbot
+// ---------------------------------------------------------------------------
+
+async function authedFetch(path, options = {}) {
+
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: {
+            ...(options.headers || {}),
+            ...authHeaders(),
+        },
+    });
+
+    if (response.status === 401) {
+        localStorage.removeItem("token");
+        window.location.href = "/login";
+    }
+
+    return response;
+}
+
+// Original file as a Blob, or null when the server no longer has it
+// (restart / reset). The caller then falls back to the extracted text.
+async function fetchFileBlob(path) {
+
+    const response = await authedFetch(path);
+
+    if (response.status === 404) return null;
+
+    if (!response.ok) throw new Error("Unable to load the file");
+
+    return {
+        blob: await response.blob(),
+        contentType: response.headers.get("content-type") || "",
+    };
+}
+
+async function fetchText(path) {
+
+    const response = await authedFetch(path);
+
+    if (!response.ok) throw new Error("Unable to load the text");
+
+    return await response.json();   // { name, text }
+}
+
+export const fetchResumeFile = (cvId) => fetchFileBlob(`/resume/${encodeURIComponent(cvId)}/file`);
+export const fetchResumeText = (cvId) => fetchText(`/resume/${encodeURIComponent(cvId)}/text`);
+export const fetchJdFile = () => fetchFileBlob("/jd/file");
+export const fetchJdText = () => fetchText("/jd/text");
+
+export async function sendChat({ message, history, weights }) {
+
+    const response = await authedFetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, history, weights }),
+    });
+
+    if (!response.ok) {
+        let detail = "The assistant could not answer right now.";
+        try {
+            detail = (await response.json()).detail || detail;
+        } catch { /* keep default */ }
+        throw new Error(detail);
+    }
+
+    return await response.json();   // { answer, sources: [{id, name, kind}], cached }
+}
