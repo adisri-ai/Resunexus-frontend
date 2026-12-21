@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import "./index.css";
-
 import { Upload, Download, Search, ExternalLink, Layers, CheckCircle2, Loader2, FileText, BarChart3, RefreshCw, ChevronDown,
-  ChevronUp, Pause, Play } from "lucide-react";
+  ChevronUp, Pause, Play, MoreVertical, ArrowLeftRight } from "lucide-react";
 
 import { motion, AnimatePresence } from "motion/react";
 
@@ -10,6 +9,7 @@ import { uploadJD, uploadCV, getStatus, getResults, downloadResults, saveCriteri
 import CriteriaPanel from "./components/CriteriaPanel.jsx";
 import PreviewPanel from "./components/PreviewPanel.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
+import ComparePanel from "./components/ComparePanel.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 
 import logo from "./resunexus-logo.png";
@@ -71,6 +71,8 @@ export default function App() {
   const [pauseBusy, setPauseBusy] = useState(false);
   const [jdName, setJdName] = useState("");
   const [previewTarget, setPreviewTarget] = useState(null); // { kind: 'cv' | 'jd', id, name }
+  const [openMenuRow, setOpenMenuRow] = useState(null);
+  const [compareBaseId, setCompareBaseId] = useState(null);
   const [chatEpoch, setChatEpoch] = useState(0);              // new JD -> fresh conversation
   const [criteriaInfo, setCriteriaInfo] = useState("");
   const [freshNames, setFreshNames] = useState(() => new Set());
@@ -285,6 +287,12 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    if (!openMenuRow) return;
+    const closeMenu = () => setOpenMenuRow(null);
+    window.addEventListener("click", closeMenu);
+    return () => window.removeEventListener("click", closeMenu);
+  }, [openMenuRow]);
 
   const handleDownload = async () => {
     try {
@@ -1078,7 +1086,7 @@ export default function App() {
                                                           onClick={() =>
                                                             setExpandedRow(isExpanded ? null : rowId(row))
                                                           }
-                                                          className={`border-b border-slate-100 cursor-pointer transition-colors duration-700 ${
+                                                          className={`group border-b border-slate-100 cursor-pointer transition-colors duration-700 ${
                                                             isExpanded
                                                               ? "bg-indigo-50"
                                                               : freshNames.has(rowId(row))
@@ -1087,31 +1095,71 @@ export default function App() {
                                                           }`}
                                                         >
                                                           <td className="px-4 py-3 sticky left-0 bg-inherit z-10">
-                                                            <button
-                                                              type="button"
-                                                              onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                setPreviewTarget({
-                                                                  kind: "cv",
-                                                                  id: rowId(row),
-                                                                  name: row.cv_name,
-                                                                });
-                                                              }}
-                                                              className={`flex items-center gap-2 text-left hover:text-indigo-600 transition-colors ${
-                                                                previewTarget?.id === rowId(row) ? "text-indigo-600" : ""
-                                                              }`}
-                                                              title="Preview resume"
-                                                            >
-                                                              <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">
-                                                                <FileText size={13} className="text-slate-500" />
-                                                              </div>
-                                                              <span
-                                                                className="font-medium text-slate-800 max-w-[160px] truncate underline-offset-2 hover:underline"
-                                                                title={row.cv_name}
+                                                            <div className="flex items-center justify-between gap-2">
+                                                              <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                  e.stopPropagation();
+                                                                  setPreviewTarget({
+                                                                    kind: "cv",
+                                                                    id: rowId(row),
+                                                                    name: row.cv_name,
+                                                                  });
+                                                                }}
+                                                                className={`flex items-center gap-2 text-left hover:text-indigo-600 transition-colors min-w-0 ${
+                                                                  previewTarget?.id === rowId(row) ? "text-indigo-600" : ""
+                                                                }`}
+                                                                title="Preview resume"
                                                               >
-                                                                {row.cv_name}
-                                                              </span>
-                                                            </button>
+                                                                <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center flex-shrink-0">
+                                                                  <FileText size={13} className="text-slate-500" />
+                                                                </div>
+                                                                <span
+                                                                  className="font-medium text-slate-800 max-w-[160px] truncate underline-offset-2 hover:underline"
+                                                                  title={row.cv_name}
+                                                                >
+                                                                  {row.cv_name}
+                                                                </span>
+                                                              </button>
+
+                                                              <div
+                                                                className={`relative flex-shrink-0 transition-opacity ${
+                                                                  openMenuRow === rowId(row)
+                                                                    ? "opacity-100"
+                                                                    : "opacity-0 group-hover:opacity-100"
+                                                                }`}
+                                                                onClick={(e) => e.stopPropagation()}
+                                                              >
+                                                                <button
+                                                                  type="button"
+                                                                  onClick={() =>
+                                                                    setOpenMenuRow((prev) =>
+                                                                      prev === rowId(row) ? null : rowId(row)
+                                                                    )
+                                                                  }
+                                                                  title="More actions"
+                                                                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors"
+                                                                >
+                                                                  <MoreVertical size={15} />
+                                                                </button>
+
+                                                                {openMenuRow === rowId(row) && (
+                                                                  <div className="absolute right-0 top-full mt-1 w-36 bg-white rounded-lg border border-slate-200 shadow-lg z-30 py-1">
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() => {
+                                                                        setCompareBaseId(rowId(row));
+                                                                        setOpenMenuRow(null);
+                                                                      }}
+                                                                      className="w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 flex items-center gap-2 transition-colors"
+                                                                    >
+                                                                      <ArrowLeftRight size={14} />
+                                                                      Compare
+                                                                    </button>
+                                                                  </div>
+                                                                )}
+                                                              </div>
+                                                            </div>
                                                           </td>
                       
                                                           {(row.scores || []).map((score, si) => (
@@ -1230,7 +1278,15 @@ export default function App() {
         onClose={() => setPreviewTarget(null)}
       />
     )}
-
+    {compareBaseId && (
+      <ComparePanel
+        baseCandidate={rowsWithTotals.find((r) => rowId(r) === compareBaseId)}
+        candidates={rowsWithTotals}
+        skills={skills}
+        weights={activeWeights}
+        onClose={() => setCompareBaseId(null)}
+      />
+    )}
     {results.length > 0 && (
       <ChatPanel
         key={chatEpoch}
